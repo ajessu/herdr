@@ -658,3 +658,103 @@ fn back_and_forward_buttons_show_where_they_lead() {
     assert!(left.repaint);
     assert_eq!(state.tab_trail_hover, None);
 }
+
+fn hover_shell(snapshot: ClientShellSnapshot) -> ClientShellState {
+    let mut state = zellij(snapshot);
+    state.config.tab_style = crate::config::TabStyleConfig::Zellij;
+    compose(&mut state, 106, 24);
+    state
+}
+
+fn tab_rect(state: &ClientShellState, tab_id: &str) -> Rect {
+    state
+        .hits
+        .tabs
+        .iter()
+        .find(|(_, id)| id == tab_id)
+        .map(|(rect, _)| *rect)
+        .unwrap_or_else(|| panic!("no tab {tab_id}"))
+}
+
+#[test]
+fn hovering_a_tab_lights_it_wedges_and_all() {
+    let mut state = hover_shell(three_tabs(1, 1));
+    let palette = state.config.palette.clone();
+    let tab = tab_rect(&state, "tab_2");
+    let before = compose(&mut state, 106, 24);
+    let middle = (tab.x + tab.width / 2, tab.y);
+    let base = before[middle].bg;
+    assert_ne!(base, palette.surface1);
+
+    assert!(mouse(&mut state, MouseEventKind::Moved, middle.0, middle.1).repaint);
+    let lit = compose(&mut state, 106, 24);
+    assert_eq!(lit[middle].bg, palette.surface1);
+    for x in tab.left()..tab.right() {
+        let cell = &lit[(x, tab.y)];
+        assert!(
+            cell.bg != base && cell.fg != base,
+            "x={x} still has the old tile colour"
+        );
+    }
+    let still = mouse(&mut state, MouseEventKind::Moved, tab.x, tab.y);
+    assert!(!still.repaint, "same tab");
+
+    assert!(mouse(&mut state, MouseEventKind::Moved, 60, 10).repaint);
+    assert_eq!(compose(&mut state, 106, 24)[middle].bg, base);
+}
+
+#[test]
+fn the_focused_tab_space_and_agent_do_not_light_up() {
+    let mut snapshot = three_tabs(1, 1);
+    snapshot.agents = agents_snapshot(&[AgentStatus::Working, AgentStatus::Idle]).agents;
+    let mut state = hover_shell(snapshot);
+    let focused_tab = tab_rect(&state, "tab_1");
+    let focused_space = state.hits.workspaces[0].rect;
+    let focused_agent = state.hits.agents[0].0;
+    for rect in [focused_tab, focused_space, focused_agent] {
+        let moved = mouse(&mut state, MouseEventKind::Moved, rect.x + 1, rect.y);
+        assert!(!moved.repaint, "{rect:?}");
+        assert_eq!(state.chrome_hover, None);
+    }
+
+    let palette = state.config.palette.clone();
+    for rect in [state.hits.workspaces[1].rect, state.hits.agents[1].0] {
+        assert!(mouse(&mut state, MouseEventKind::Moved, rect.x + 1, rect.y).repaint);
+        let buffer = compose(&mut state, 106, 24);
+        assert_eq!(buffer[(rect.right() - 1, rect.y)].bg, palette.surface1);
+    }
+}
+
+#[test]
+fn hover_waits_while_a_menu_is_open_or_the_window_is_away() {
+    let mut state = hover_shell(three_tabs(1, 1));
+    let tab = tab_rect(&state, "tab_2");
+    mouse(&mut state, MouseEventKind::Moved, tab.x + 1, tab.y);
+    assert!(state.chrome_hover.is_some());
+
+    let lost = state.handle_raw_events(vec![RawInputEvent::OuterFocusLost]);
+    assert!(lost.repaint);
+    assert_eq!(state.chrome_hover, None);
+    compose(&mut state, 106, 24);
+    assert_eq!(state.chrome_hover, None, "no pointer after focus loss");
+
+    state.handle_raw_events(vec![RawInputEvent::OuterFocusGained]);
+    state.toggle_global_menu();
+    mouse(&mut state, MouseEventKind::Moved, tab.x + 1, tab.y);
+    assert_eq!(state.chrome_hover, None);
+}
+
+#[test]
+fn upstream_styles_have_no_chrome_hover() {
+    let mut state = shell(
+        three_tabs(1, 1),
+        crate::config::SidebarStyleConfig::Upstream,
+    );
+    compose(&mut state, 106, 24);
+    let row = state.hits.workspaces[1].rect;
+    let tab = state.hits.tabs[1].0;
+    for (x, y) in [(row.x + 1, row.y), (tab.x + 1, tab.y)] {
+        mouse(&mut state, MouseEventKind::Moved, x, y);
+        assert_eq!(state.chrome_hover, None);
+    }
+}

@@ -235,6 +235,7 @@ impl ClientShellState {
                 workspace_drop_indicator_row,
             },
         );
+        self.chrome_hover = self.paint_chrome_hover(&mut buffer); // Fork.
         self.paint_tab_trail(&mut buffer); // Fork.
         self.hits.panes = surface
             .panes

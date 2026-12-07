@@ -939,6 +939,9 @@ pub(crate) struct ClientShellState {
     pub(super) tab_trail: super::tab_trail::TabTrail, // Fork.
     /// Fork: the back (true) or forward button under the pointer.
     pub(super) tab_trail_hover: Option<bool>,
+    /// Fork: the pointer's cell and the tab, row or button it lights up.
+    pub(super) chrome_hover_point: Option<(u16, u16)>,
+    pub(super) chrome_hover: Option<Rect>,
     pub(super) pane_mouse_gesture: Option<ClientPaneMouseGesture>,
     pub(super) link_hover: Option<super::link_hover::LinkHover>,
     /// Fork: last tab click, for double-click-to-rename on zellij-style tabs.
@@ -1121,6 +1124,8 @@ impl ClientShellState {
             previous_pane_id: None,
             tab_trail: Default::default(), // Fork.
             tab_trail_hover: None,
+            chrome_hover_point: None,
+            chrome_hover: None,
             pane_mouse_gesture: None,
             link_hover: None,
             last_tab_click: None,

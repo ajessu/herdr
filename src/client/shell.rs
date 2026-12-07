@@ -17,6 +17,7 @@ mod endpoint_notices;
 mod endpoint_sidebar;
 mod endpoints;
 pub(super) use endpoints::*;
+mod chrome_hover; // Fork: hover on tabs and sidebar rows.
 mod global_menu;
 mod graphics;
 mod hint_bar; // Fork: contextual hint bar.
