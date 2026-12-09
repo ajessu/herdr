@@ -276,6 +276,15 @@ impl ClientShellState {
                 pixel_height: pane.pixel_height,
             })
             .collect();
+        // Fork: a locally scrolled pane presents its local position.
+        for hit in &mut self.hits.panes {
+            if let (Some(offset), Some(metrics)) = (
+                self.local_scroll.view_offset(&hit.pane_id),
+                hit.scroll.as_mut(),
+            ) {
+                metrics.offset_from_bottom = usize::try_from(offset).unwrap_or(usize::MAX);
+            }
+        }
         let topology_signature = pane_surface_topology_signature(surface);
         self.hits.pane_splits = surface
             .splits
@@ -356,6 +365,7 @@ impl ClientShellState {
             frame.cells[start..start + usize::from(bar.width)].to_vec()
         });
         blit_pane_surface(&mut frame, &surface.frame, layout.pane_surface);
+        self.paint_local_scroll(&mut frame, layout.pane_surface); // Fork.
         restore_mode_bar(&mut frame, mode_bar, mode_bar_cells.as_deref());
         let mut occlusion = crate::kitty_graphics::surface::Occlusion::default();
         let has_selection = self

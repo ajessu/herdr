@@ -1081,6 +1081,9 @@ pub struct UiConfig {
     pub right_click_passthrough_modifier: RightClickPassthroughModifierConfig,
     /// Force a full host-terminal redraw when the outer terminal regains focus. Default: true.
     pub redraw_on_focus_gained: bool,
+    /// Fork: scroll pane history from a client-side row cache instead of a server
+    /// round trip, when the cache holds the rows. Default: true.
+    pub local_scroll: bool,
     /// Lines to scroll per mouse wheel notch. Default: 3.
     pub mouse_scroll_lines: Option<NonZeroUsize>,
     /// Ask for confirmation before closing a workspace. Default: true.
@@ -1376,6 +1379,7 @@ impl Default for UiConfig {
             host_cursor: HostCursorModeConfig::Auto,
             right_click_passthrough_modifier: RightClickPassthroughModifierConfig::default(),
             redraw_on_focus_gained: true,
+            local_scroll: true,
             mouse_scroll_lines: None,
             confirm_close: true,
             prompt_new_tab_name: true,

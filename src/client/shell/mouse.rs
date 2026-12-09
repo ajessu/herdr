@@ -56,6 +56,8 @@ impl ClientShellState {
         offset_from_bottom: usize,
         outcome: &mut ClientShellInput,
     ) {
+        // Fork: the server path owns this pane's scroll position again.
+        self.begin_local_scroll_handoff(&pane_id);
         self.pane_scroll_targets
             .insert(pane_id.clone(), offset_from_bottom);
         if self.pane_scroll_in_flight.contains_key(&pane_id) {
@@ -946,6 +948,19 @@ impl ClientShellState {
         }
         if self.popup_terminal_id.is_some() {
             return;
+        }
+        // Fork: clicks read the server's view of a pane, so a locally scrolled
+        // pane hands its position to the server first.
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            if let Some(pane_id) = self
+                .hits
+                .panes
+                .iter()
+                .find(|hit| super::contains(hit.inner_rect, point))
+                .map(|hit| hit.pane_id.clone())
+            {
+                self.handoff_local_scroll(&pane_id, outcome);
+            }
         }
         if self.config.mouse_capture
             && !self.replaying_url_click
@@ -2339,6 +2354,15 @@ impl ClientShellState {
                             }),
                             outcome,
                         );
+                    }
+                    // Fork: scroll from the client cache when it holds the rows.
+                    let vertical = match mouse.kind {
+                        MouseEventKind::ScrollUp => Some(true),
+                        MouseEventKind::ScrollDown => Some(false),
+                        _ => None,
+                    };
+                    if vertical.is_some_and(|up| self.local_scroll_wheel(&hit, up, outcome)) {
+                        return;
                     }
                     self.push_pane_mouse_event(&hit, mouse, mouse.modifiers, outcome);
                 }

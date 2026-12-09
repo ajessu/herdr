@@ -373,6 +373,7 @@ impl ClientShellState {
             self.reconcile_input_source();
         }
         outcome.repaint |= self.resume_mobile_switcher_if_ready();
+        self.exit_local_scroll_on_typing(&mut outcome); // Fork: client-side pane scrolling.
         outcome
     }
 

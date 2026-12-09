@@ -55,6 +55,7 @@ pub(crate) struct ClientShellConfig {
     pub(super) mouse_scroll_lines: usize,
     pub(super) right_click_passthrough_modifiers: Option<crossterm::event::KeyModifiers>,
     pub(super) redraw_on_focus_gained: bool,
+    pub(super) local_scroll: bool, // Fork: client-side pane scrolling.
     pub(super) switch_ascii_input_source_in_prefix: bool,
     pub(super) local_config_path: std::path::PathBuf,
     pub(super) preferences_path: Option<std::path::PathBuf>,
@@ -973,6 +974,8 @@ pub(crate) struct ClientShellState {
     pub(super) pane_scroll_in_flight: HashMap<String, u64>,
     pub(super) pane_scroll_queued: HashMap<String, usize>,
     pub(super) pane_scroll_targets: HashMap<String, usize>,
+    /// Fork: client-side pane scrolling.
+    pub(super) local_scroll: super::local_scroll::LocalScrollState,
     pub(super) copy_feedback: Option<crate::app::state::CopyFeedback>,
     pub(super) copy_feedback_deadline: Option<std::time::Instant>,
     pub(super) host_mouse_pixels: Option<crate::input::mouse::HostPixels>,
@@ -1150,6 +1153,7 @@ impl ClientShellState {
             pane_scroll_in_flight: HashMap::new(),
             pane_scroll_queued: HashMap::new(),
             pane_scroll_targets: HashMap::new(),
+            local_scroll: Default::default(),
             copy_feedback: None,
             copy_feedback_deadline: None,
             host_mouse_pixels: None,
@@ -1864,6 +1868,7 @@ impl ClientShellState {
             .set_scene(std::mem::take(&mut surface.graphics));
         self.pane_surface = Some(surface);
         self.pane_surface_generation = self.active_snapshot_generation;
+        self.capture_local_scroll_rows(); // Fork: client-side pane scrolling.
         self.invalidate_link_hover();
         self.resume_mobile_switcher_if_ready();
         self.reconcile_input_source();

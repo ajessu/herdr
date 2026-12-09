@@ -316,6 +316,10 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 # Trade-off: rare host terminal surface corruption may persist until the next full redraw.
 # redraw_on_focus_gained = true
 
+# Scroll pane history from a client-side cache when it holds the rows, instead of
+# asking the server. Helps most over slow links with `herdr --remote`.
+# local_scroll = true
+
 # Pane scrollback lines to scroll per mouse wheel notch.
 # mouse_scroll_lines = 3
 

@@ -78,6 +78,9 @@ fn fast_path_blocker(
         Some("client_surface_patch.fallback.selection")
     } else if state.copy_mode.is_some() {
         Some("client_surface_patch.fallback.copy_mode")
+    } else if state.local_scroll.any_view() {
+        // Fork: live rows must not paint over a locally scrolled pane.
+        Some("client_surface_patch.fallback.local_scroll")
     } else if state.selection_highlight_clear_deadline.is_some() {
         Some("client_surface_patch.fallback.selection_deadline")
     } else if patch.panes.iter().any(|pane| {
@@ -243,6 +246,7 @@ impl ClientShellState {
                     }
                 }
             }
+            self.capture_local_scroll_rows(); // Fork: client-side pane scrolling.
             self.invalidate_link_hover();
             self.reconcile_input_source();
         } else {

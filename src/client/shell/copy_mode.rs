@@ -14,6 +14,7 @@ impl ClientShellState {
             Some(pane_id) => pane_id,
             None => return false,
         };
+        self.handoff_local_scroll(&pane_id, outcome); // Fork: client-side pane scrolling.
         if self
             .copy_mode
             .as_ref()

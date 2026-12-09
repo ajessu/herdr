@@ -259,6 +259,7 @@ mod input_conformance;
 mod input_domain;
 mod keybindings_settings;
 mod link_hover;
+mod local_scroll; // Fork: client-side pane scrolling.
 mod mobile;
 mod mobile_rows; // Fork: phone switcher rows through the sidebar row engine.
 mod modal; // Fork: modal layer.

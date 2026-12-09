@@ -24,6 +24,7 @@ mod hint_bar; // Fork: contextual hint bar.
 mod input;
 mod input_source;
 mod link_hover;
+mod local_scroll; // Fork: client-side pane scrolling.
 mod mobile;
 mod mobile_rows; // Fork: sidebar row engine in the phone switcher.
 mod modal; // Fork: modal layer.
@@ -35,6 +36,7 @@ mod overlay_input;
 mod preferences;
 mod render;
 mod scroll;
+mod scroll_cache; // Fork: client-side pane scrolling.
 mod settings;
 mod sidebar_chrome; // Fork: zellij-style sidebar.
 mod state;
