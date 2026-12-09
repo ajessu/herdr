@@ -220,3 +220,49 @@ fn disabled_local_scroll_keeps_the_server_path() {
     let up = wheel(&mut state, MouseEventKind::ScrollUp);
     assert!(!up.requests.is_empty());
 }
+
+#[test]
+fn up_down_up_stays_local_after_output_arrives_while_the_server_was_scrolled() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(output_surface(1, 10, 16));
+    state.set_pane_surface(output_surface(2, 14, 20));
+    state.compose(106, 20).expect("composed frame");
+    wheel(&mut state, MouseEventKind::ScrollUp); // local, offset 3
+    let past = wheel(&mut state, MouseEventKind::ScrollUp);
+    assert_eq!(
+        requested_scroll(&past),
+        Some(6),
+        "past the cache, the server scrolls"
+    );
+    let scrolled_surface = |revision, offset, max| {
+        let mut surface = output_surface(revision, 8, max);
+        if let Some(scroll) = surface.panes[0].scroll.as_mut() {
+            scroll.offset_from_bottom = offset;
+        }
+        surface
+    };
+    let request_id = match &past.actions[..] {
+        [ClientShellAction::Endpoint { request, .. }] => request.id.clone(),
+        other => panic!("expected one scroll request, got {}", other.len()),
+    };
+    state.handle_endpoint_result("boot-1", &request_id, Ok(pane_scroll_result(6, 20, 4)));
+    state.set_pane_surface(scrolled_surface(3, 6, 20));
+    // The agent prints two lines while the server's view is pinned.
+    state.set_pane_surface(scrolled_surface(4, 8, 22));
+    state.compose(106, 20).expect("composed frame");
+
+    let down = wheel(&mut state, MouseEventKind::ScrollDown);
+    assert_eq!(
+        requested_scroll(&down),
+        Some(0),
+        "the server returns to live"
+    );
+    assert_eq!(state.local_scroll.view_offset("pane_1"), Some(5));
+    assert_eq!(pane_text(&mut state), ["l11", "l12", "l13", "l14"]);
+
+    let up = wheel(&mut state, MouseEventKind::ScrollUp);
+    assert_eq!(requested_scroll(&up), None, "back up is served locally");
+    assert_eq!(state.local_scroll.view_offset("pane_1"), Some(8));
+    assert_eq!(pane_text(&mut state), ["l8", "l9", "l10", "l11"]);
+}

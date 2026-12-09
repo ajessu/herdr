@@ -42,7 +42,7 @@ impl PaneLocalScroll {
         let height = self.cache.height() as u64;
         let top_from_bottom = self.cache.bottom_line().checked_sub(top)?;
         let offset = top_from_bottom.checked_sub(height.checked_sub(1)?)?;
-        (offset > 0 && offset + height <= self.cache.contiguous_depth()).then_some(offset)
+        (offset > 0 && self.cache.has_rows(offset, height)).then_some(offset)
     }
 
     fn set_view_offset(&mut self, offset: u64) {
@@ -107,6 +107,15 @@ impl LocalScrollState {
                 .cache
                 .capture(&rows, &surface.frame.hyperlinks, scroll)
                 == CaptureOutcome::Seeded;
+            if seeded {
+                tracing::debug!(
+                    pane_id = %pane.pane_id,
+                    offset = scroll.offset_from_bottom,
+                    max = scroll.max_offset_from_bottom,
+                    rows = rows.len(),
+                    "local scroll cache reseeded"
+                );
+            }
             if seeded || (entry.handoff && scroll.offset_from_bottom != 0) {
                 entry.view_top_line = None;
                 entry.handoff = false;
@@ -221,6 +230,13 @@ impl ClientShellState {
     ) -> bool {
         if !self.config.local_scroll || hit.popup || hit.mouse_reporting || self.copy_mode.is_some()
         {
+            tracing::debug!(
+                pane_id = %hit.pane_id,
+                enabled = self.config.local_scroll,
+                mouse_reporting = hit.mouse_reporting,
+                copy_mode = self.copy_mode.is_some(),
+                "local scroll skipped"
+            );
             return false;
         }
         // The surface carries the server's position; hits present the local one.
@@ -233,6 +249,7 @@ impl ClientShellState {
             return false;
         };
         if surface_pane.alternate_screen_active {
+            tracing::debug!(pane_id = %hit.pane_id, "local scroll skipped: alternate screen");
             return false;
         }
         let Some(server) = surface_pane.scroll else {
@@ -251,7 +268,20 @@ impl ClientShellState {
             current.saturating_sub(lines)
         };
         let height = pane.cache.height() as u64;
-        if next > 0 && next + height > pane.cache.contiguous_depth() {
+        let servable = next == 0 || pane.cache.has_rows(next, height);
+        tracing::debug!(
+            pane_id = %hit.pane_id,
+            up,
+            current,
+            next,
+            server_offset,
+            max,
+            height,
+            depth = pane.cache.contiguous_depth(),
+            servable,
+            "local scroll wheel"
+        );
+        if !servable {
             // Past the cached history: the server scrolls to the exact target and
             // its rows fill the cache. The cached view stays up until it arrives.
             let next = usize::try_from(next).unwrap_or(usize::MAX);

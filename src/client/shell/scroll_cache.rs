@@ -183,6 +183,18 @@ impl PaneRowCache {
         self.rows.get(&self.bottom_line.checked_sub(from_bottom)?)
     }
 
+    /// Whether every row from `from_bottom` up through `count` rows is cached,
+    /// so a view there can be drawn entirely from the cache.
+    pub(crate) fn has_rows(&self, from_bottom: u64, count: u64) -> bool {
+        let Some(bottom) = self.bottom_line.checked_sub(from_bottom) else {
+            return false;
+        };
+        let Some(top) = bottom.checked_sub(count.saturating_sub(1)) else {
+            return false;
+        };
+        count > 0 && self.rows.range(top..=bottom).count() as u64 == count
+    }
+
     /// Rows cached without a gap, counting up from the live bottom row.
     pub(crate) fn contiguous_depth(&self) -> u64 {
         let mut depth = 0u64;
@@ -580,6 +592,20 @@ mod tests {
             })
             .collect();
         assert_eq!(capture(&mut cache, &narrow, 0, 2), CaptureOutcome::Seeded);
+    }
+
+    #[test]
+    fn a_gap_at_the_bottom_does_not_hide_cached_history_above_it() {
+        let mut cache = PaneRowCache::default();
+        // Lines 20..28 live, then the server scrolls up and shows 12..20.
+        capture(&mut cache, &screen(20, 8, &[]), 0, 20);
+        capture(&mut cache, &screen(12, 8, &[]), 8, 20);
+        // Output arrives while the server's view is pinned: 4 new lines the
+        // client never sees, leaving a gap at the bottom.
+        capture(&mut cache, &screen(12, 8, &[]), 12, 24);
+        assert_eq!(cache.contiguous_depth(), 0);
+        assert!(cache.has_rows(12, 8), "lines 12..20 still serve a view");
+        assert!(!cache.has_rows(0, 8), "the unseen bottom lines don't");
     }
 
     #[test]
