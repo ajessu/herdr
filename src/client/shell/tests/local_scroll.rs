@@ -156,24 +156,28 @@ fn scrolling_past_the_cache_keeps_the_view_until_the_server_takes_over() {
     state.compose(106, 20).expect("composed frame");
     wheel(&mut state, MouseEventKind::ScrollUp);
     assert_eq!(pane_text(&mut state), ["l11", "l12", "l13", "l14"]);
-    // Offset 6 needs rows 6..10 from the bottom, but only 8 rows are cached.
+    // Offset 6 needs uncached rows: the view moves locally to the cache's edge.
+    let edge = wheel(&mut state, MouseEventKind::ScrollUp);
+    assert_eq!(requested_scroll(&edge), None);
+    assert_eq!(pane_text(&mut state), ["l10", "l11", "l12", "l13"]);
+    // At the edge, the server scrolls to the exact target.
     let up = wheel(&mut state, MouseEventKind::ScrollUp);
-    assert_eq!(requested_scroll(&up), Some(6));
+    assert_eq!(requested_scroll(&up), Some(7));
     assert_eq!(
         pane_text(&mut state),
-        ["l11", "l12", "l13", "l14"],
+        ["l10", "l11", "l12", "l13"],
         "no jump while the server catches up"
     );
-    let mut scrolled = output_surface(3, 8, 20);
+    let mut scrolled = output_surface(3, 7, 20);
     if let Some(scroll) = scrolled.panes[0].scroll.as_mut() {
-        scroll.offset_from_bottom = 6;
+        scroll.offset_from_bottom = 7;
     }
     state.set_pane_surface(scrolled);
     assert!(
         !state.local_scroll.any_view(),
         "the server's view took over"
     );
-    assert_eq!(pane_text(&mut state), ["l8", "l9", "l10", "l11"]);
+    assert_eq!(pane_text(&mut state), ["l7", "l8", "l9", "l10"]);
 }
 
 #[test]
@@ -229,27 +233,28 @@ fn up_down_up_stays_local_after_output_arrives_while_the_server_was_scrolled() {
     state.set_pane_surface(output_surface(2, 14, 20));
     state.compose(106, 20).expect("composed frame");
     wheel(&mut state, MouseEventKind::ScrollUp); // local, offset 3
+    wheel(&mut state, MouseEventKind::ScrollUp); // local, offset 4 (cache edge)
     let past = wheel(&mut state, MouseEventKind::ScrollUp);
     assert_eq!(
         requested_scroll(&past),
-        Some(6),
+        Some(7),
         "past the cache, the server scrolls"
     );
+    let request_id = match &past.actions[..] {
+        [ClientShellAction::Endpoint { request, .. }] => request.id.clone(),
+        other => panic!("expected one scroll request, got {}", other.len()),
+    };
+    state.handle_endpoint_result("boot-1", &request_id, Ok(pane_scroll_result(7, 20, 4)));
     let scrolled_surface = |revision, offset, max| {
-        let mut surface = output_surface(revision, 8, max);
+        let mut surface = output_surface(revision, 7, max);
         if let Some(scroll) = surface.panes[0].scroll.as_mut() {
             scroll.offset_from_bottom = offset;
         }
         surface
     };
-    let request_id = match &past.actions[..] {
-        [ClientShellAction::Endpoint { request, .. }] => request.id.clone(),
-        other => panic!("expected one scroll request, got {}", other.len()),
-    };
-    state.handle_endpoint_result("boot-1", &request_id, Ok(pane_scroll_result(6, 20, 4)));
-    state.set_pane_surface(scrolled_surface(3, 6, 20));
+    state.set_pane_surface(scrolled_surface(3, 7, 20));
     // The agent prints two lines while the server's view is pinned.
-    state.set_pane_surface(scrolled_surface(4, 8, 22));
+    state.set_pane_surface(scrolled_surface(4, 9, 22));
     state.compose(106, 20).expect("composed frame");
 
     let down = wheel(&mut state, MouseEventKind::ScrollDown);
@@ -258,11 +263,11 @@ fn up_down_up_stays_local_after_output_arrives_while_the_server_was_scrolled() {
         Some(0),
         "the server returns to live"
     );
-    assert_eq!(state.local_scroll.view_offset("pane_1"), Some(5));
-    assert_eq!(pane_text(&mut state), ["l11", "l12", "l13", "l14"]);
+    assert_eq!(state.local_scroll.view_offset("pane_1"), Some(6));
+    assert_eq!(pane_text(&mut state), ["l10", "l11", "l12", "l13"]);
 
     let up = wheel(&mut state, MouseEventKind::ScrollUp);
     assert_eq!(requested_scroll(&up), None, "back up is served locally");
-    assert_eq!(state.local_scroll.view_offset("pane_1"), Some(8));
-    assert_eq!(pane_text(&mut state), ["l8", "l9", "l10", "l11"]);
+    assert_eq!(state.local_scroll.view_offset("pane_1"), Some(9));
+    assert_eq!(pane_text(&mut state), ["l7", "l8", "l9", "l10"]);
 }

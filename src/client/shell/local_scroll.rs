@@ -267,28 +267,38 @@ impl ClientShellState {
         } else {
             current.saturating_sub(lines)
         };
+        if next == current {
+            return true;
+        }
         let height = pane.cache.height() as u64;
-        let servable = next == 0 || pane.cache.has_rows(next, height);
+        let servable = |offset: u64| offset == 0 || pane.cache.has_rows(offset, height);
+        // Local first: move as far toward `next` as cached rows allow.
+        let reachable = if up {
+            (current + 1..=next).rev().find(|offset| servable(*offset))
+        } else {
+            (next..current).find(|offset| servable(*offset))
+        };
         tracing::debug!(
             pane_id = %hit.pane_id,
             up,
             current,
             next,
+            ?reachable,
             server_offset,
             max,
             height,
             depth = pane.cache.contiguous_depth(),
-            servable,
             "local scroll wheel"
         );
-        if !servable {
-            // Past the cached history: the server scrolls to the exact target and
-            // its rows fill the cache. The cached view stays up until it arrives.
+        let Some(next) = reachable else {
+            // Already at the edge of the cached rows: the server scrolls to the
+            // exact target and its rows fill the cache. The cached view stays up
+            // until the server's view arrives.
             let next = usize::try_from(next).unwrap_or(usize::MAX);
             self.push_pane_scroll_offset(hit.pane_id.clone(), next, outcome);
             outcome.repaint = true;
             return true;
-        }
+        };
         if server_offset != 0 {
             // Keep the server live so output keeps feeding the cache.
             self.push_pane_scroll_offset(hit.pane_id.clone(), 0, outcome);
