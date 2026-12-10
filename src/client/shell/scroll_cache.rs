@@ -98,9 +98,17 @@ impl CachedRow {
         self.cells.get(x).or(self.fill.as_ref())
     }
 
-    #[cfg(test)]
     pub(crate) fn width(&self) -> usize {
         self.width
+    }
+
+    /// Fingerprint of the row's cells, styles and links.
+    pub(crate) fn fingerprint(&self) -> u64 {
+        self.hash
+    }
+
+    pub(crate) fn is_blank(&self) -> bool {
+        self.blank
     }
 
     /// Hyperlink target for a cell's row-local `hyperlink` index.

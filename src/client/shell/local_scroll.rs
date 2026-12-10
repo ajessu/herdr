@@ -11,7 +11,8 @@ use std::collections::HashMap;
 
 use ratatui::layout::Rect;
 
-use super::scroll_cache::{CaptureOutcome, PaneRowCache, ViewportScroll};
+use super::app_scroll::AppScrollModel;
+use super::scroll_cache::{CachedRow, CaptureOutcome, PaneRowCache, ViewportScroll};
 use super::state::{ClientShellInput, ClientShellState, PaneHit};
 use crate::protocol::{
     ClientKeyKind, ClientMessage, ClientPaneInputEvent, FrameData, PaneSurfaceFrame,
@@ -22,6 +23,14 @@ use crate::protocol::{
 pub(crate) struct LocalScrollState {
     boot_id: Option<String>,
     panes: HashMap<String, PaneLocalScroll>,
+    /// Panes whose app takes the mouse: predicted scrolling, keyed by pane.
+    apps: HashMap<String, AppPane>,
+}
+
+#[derive(Debug, Default)]
+struct AppPane {
+    model: AppScrollModel,
+    observed_revision: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -33,6 +42,8 @@ struct PaneLocalScroll {
     /// The server was asked to scroll to this view. The cached view keeps
     /// painting until the server's own scrolled surface takes over.
     handoff: bool,
+    /// Live bottom line when the local view opened, to count new lines below.
+    view_opened_bottom: u64,
 }
 
 impl PaneLocalScroll {
@@ -46,6 +57,9 @@ impl PaneLocalScroll {
     }
 
     fn set_view_offset(&mut self, offset: u64) {
+        if self.view_top_line.is_none() {
+            self.view_opened_bottom = self.cache.bottom_line();
+        }
         self.handoff = false;
         let height = self.cache.height() as u64;
         self.view_top_line = (offset > 0)
@@ -84,9 +98,27 @@ impl LocalScrollState {
     pub(crate) fn capture(&mut self, surface: &PaneSurfaceFrame) {
         if self.boot_id.as_deref() != Some(surface.boot_id.as_str()) {
             self.panes.clear();
+            self.apps.clear();
             self.boot_id = Some(surface.boot_id.clone());
         }
+        let now = std::time::Instant::now();
         for pane in &surface.panes {
+            if pane.mouse_reporting {
+                let app = self.apps.entry(pane.pane_id.clone()).or_default();
+                if app.observed_revision != Some(pane.content_revision) {
+                    let rows = inner_rows(&surface.frame, pane.inner_rect);
+                    if rows.len() == usize::from(pane.inner_rect.height) {
+                        app.observed_revision = Some(pane.content_revision);
+                        let rows = rows
+                            .iter()
+                            .map(|row| CachedRow::from_cells(row, &surface.frame.hyperlinks))
+                            .collect();
+                        app.model.observe(rows, now);
+                    }
+                }
+            } else {
+                self.apps.remove(&pane.pane_id);
+            }
             let Some(scroll) = pane_scroll(pane) else {
                 continue;
             };
@@ -128,7 +160,17 @@ impl LocalScrollState {
     }
 
     pub(crate) fn any_view(&self) -> bool {
+        let now = std::time::Instant::now();
         self.panes.values().any(|pane| pane.view_offset().is_some())
+            || self.apps.values().any(|app| app.model.is_predicting(now))
+    }
+
+    /// Forgets predicted ticks for a pane whose app may move its content
+    /// elsewhere (typing, clicks).
+    fn clear_app_pending(&mut self, pane_id: &str) {
+        if let Some(app) = self.apps.get_mut(pane_id) {
+            app.model.clear_pending();
+        }
     }
 
     pub(crate) fn exit(&mut self, pane_id: &str) -> bool {
@@ -180,6 +222,7 @@ impl ClientShellState {
     /// Before an action that reads the server's view of a pane (selection, link
     /// activation, copy mode), moves the server to the locally shown rows.
     pub(super) fn handoff_local_scroll(&mut self, pane_id: &str, outcome: &mut ClientShellInput) {
+        self.local_scroll.clear_app_pending(pane_id);
         if let Some(offset) = self.local_scroll.view_offset(pane_id) {
             let offset = usize::try_from(offset).unwrap_or(usize::MAX);
             self.push_pane_scroll_offset(pane_id.to_owned(), offset, outcome);
@@ -211,6 +254,7 @@ impl ClientShellState {
             })
             .collect();
         for pane_id in typed {
+            self.local_scroll.clear_app_pending(&pane_id);
             outcome.repaint |= self.exit_local_scroll(&pane_id);
         }
     }
@@ -218,6 +262,26 @@ impl ClientShellState {
     /// Leaves local scroll for `pane_id`. Returns whether a local view was open.
     pub(super) fn exit_local_scroll(&mut self, pane_id: &str) -> bool {
         self.local_scroll.exit(pane_id)
+    }
+
+    /// Records a wheel tick sent to an app that takes the mouse, so the client
+    /// can draw where the app is about to scroll before its frame arrives.
+    pub(super) fn app_scroll_wheel(
+        &mut self,
+        hit: &PaneHit,
+        up: bool,
+        outcome: &mut ClientShellInput,
+    ) {
+        if !self.config.local_scroll || !hit.mouse_reporting {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if let Some(app) = self.local_scroll.apps.get_mut(&hit.pane_id) {
+            app.model.wheel(up, now);
+            let predicting = app.model.is_predicting(now);
+            tracing::debug!(pane_id = %hit.pane_id, up, predicting, "app scroll wheel");
+            outcome.repaint |= predicting;
+        }
     }
 
     /// Handles a wheel step over a pane locally when the cache can serve it.
@@ -315,20 +379,46 @@ impl ClientShellState {
         let Some(surface) = self.pane_surface.as_ref() else {
             return;
         };
+        let now = std::time::Instant::now();
         for pane in &surface.panes {
-            let Some(state) = self.local_scroll.panes.get(&pane.pane_id) else {
-                continue;
-            };
-            let Some(offset) = state.view_offset() else {
-                continue;
-            };
             let inner = Rect::new(
                 origin.x.saturating_add(pane.inner_rect.x),
                 origin.y.saturating_add(pane.inner_rect.y),
                 pane.inner_rect.width,
                 pane.inner_rect.height,
             );
+            if let Some(app) = self.local_scroll.apps.get(&pane.pane_id) {
+                if let Some((start, rows)) = app.model.prediction(now) {
+                    for (index, row) in rows.into_iter().enumerate() {
+                        let y = inner.y + u16::try_from(start + index).unwrap_or(u16::MAX);
+                        if y < inner.bottom() {
+                            paint_row(frame, row, inner.x, y, inner.width);
+                        }
+                    }
+                    self.paint_scroll_badge(frame, inner, "predicted");
+                }
+                continue;
+            }
+            let Some(state) = self.local_scroll.panes.get(&pane.pane_id) else {
+                continue;
+            };
+            let Some(offset) = state.view_offset() else {
+                continue;
+            };
             paint_rows(frame, &state.cache, offset, inner);
+            let label = if state.handoff {
+                format!("↑{offset} server…")
+            } else {
+                match state
+                    .cache
+                    .bottom_line()
+                    .saturating_sub(state.view_opened_bottom)
+                {
+                    0 => format!("↑{offset} local"),
+                    new => format!("↑{offset} local · {new} new"),
+                }
+            };
+            self.paint_scroll_badge(frame, inner, &label);
             if frame.cursor.as_ref().is_some_and(|cursor| {
                 cursor.x >= inner.x
                     && cursor.x < inner.right()
@@ -351,6 +441,29 @@ impl ClientShellState {
                     viewport_rows: usize::try_from(scroll.viewport_rows).unwrap_or(usize::MAX),
                 };
                 self.paint_local_scrollbar(frame, metrics, track, pane.focused);
+            }
+        }
+    }
+
+    /// A small label in the pane's top-right corner saying how it is scrolled.
+    fn paint_scroll_badge(&self, frame: &mut FrameData, inner: Rect, label: &str) {
+        let text = format!(" {label} ");
+        let width =
+            u16::try_from(unicode_width::UnicodeWidthStr::width(text.as_str())).unwrap_or(u16::MAX);
+        // Narrow panes keep their content readable instead.
+        if inner.height == 0 || inner.width < width.saturating_add(10) {
+            return;
+        }
+        let area = Rect::new(inner.right() - width, inner.y, width, 1);
+        let mut buffer = ratatui::buffer::Buffer::empty(area);
+        let style = ratatui::style::Style::default()
+            .fg(self.config.palette.text)
+            .bg(self.config.palette.surface1);
+        buffer.set_stringn(area.x, area.y, &text, usize::from(width), style);
+        for x in area.left()..area.right() {
+            let index = usize::from(area.y) * usize::from(frame.width) + usize::from(x);
+            if let Some(cell) = frame.cells.get_mut(index) {
+                *cell = crate::protocol::CellData::from_ratatui_cell(&buffer[(x, area.y)]);
             }
         }
     }
@@ -386,24 +499,27 @@ fn paint_rows(frame: &mut FrameData, cache: &PaneRowCache, offset: u64, inner: R
     let height = u64::from(inner.height);
     for row_index in 0..inner.height {
         let from_bottom = offset + (height - 1 - u64::from(row_index));
-        let Some(row) = cache.row(from_bottom) else {
+        if let Some(row) = cache.row(from_bottom) {
+            paint_row(frame, row, inner.x, inner.y + row_index, inner.width);
+        }
+    }
+}
+
+/// Writes one cached row at `(x, y)`, up to `width` cells.
+fn paint_row(frame: &mut FrameData, row: &CachedRow, x: u16, y: u16, width: u16) {
+    for col in 0..width {
+        let index = usize::from(y) * usize::from(frame.width) + usize::from(x + col);
+        let Some(target) = frame.cells.get_mut(index) else {
             continue;
         };
-        let y = inner.y + row_index;
-        for col in 0..inner.width {
-            let index = usize::from(y) * usize::from(frame.width) + usize::from(inner.x + col);
-            let Some(target) = frame.cells.get_mut(index) else {
-                continue;
-            };
-            let Some(source) = row.cell(usize::from(col)) else {
-                continue;
-            };
-            *target = source.clone();
-            target.hyperlink = source
-                .hyperlink
-                .and_then(|link| row.link(link))
-                .map(|uri| intern_link(&mut frame.hyperlinks, uri));
-        }
+        let Some(source) = row.cell(usize::from(col)) else {
+            continue;
+        };
+        *target = source.clone();
+        target.hyperlink = source
+            .hyperlink
+            .and_then(|link| row.link(link))
+            .map(|uri| intern_link(&mut frame.hyperlinks, uri));
     }
 }
 

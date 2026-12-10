@@ -271,3 +271,110 @@ fn up_down_up_stays_local_after_output_arrives_while_the_server_was_scrolled() {
     assert_eq!(state.local_scroll.view_offset("pane_1"), Some(9));
     assert_eq!(pane_text(&mut state), ["l7", "l8", "l9", "l10"]);
 }
+
+const APP_WIDTH: u16 = 30;
+const APP_HEIGHT: u16 = 12;
+const APP_BAND: u16 = 9;
+
+/// A full-screen app that takes the mouse: transcript lines from `first` in a
+/// band above a fixed prompt box, like Claude Code's fullscreen renderer.
+fn app_surface(revision: u64, first: usize) -> PaneSurfaceFrame {
+    let lines: Vec<String> = (first..first + usize::from(APP_BAND))
+        .map(|n| format!("msg {n}"))
+        .chain([
+            "> prompt".to_owned(),
+            "  model".to_owned(),
+            "  status".to_owned(),
+        ])
+        .map(|line| format!("{line:<width$}", width = usize::from(APP_WIDTH)))
+        .collect();
+    let mut pane_surface = surface();
+    pane_surface.surface_revision = revision;
+    pane_surface.frame = FrameData::from_ratatui_buffer_with_hyperlinks(
+        &Buffer::with_lines(lines.iter().map(String::as_str)),
+        None,
+        &[],
+    );
+    let rect = SurfaceRect {
+        x: 0,
+        y: 0,
+        width: APP_WIDTH,
+        height: APP_HEIGHT,
+    };
+    let pane = &mut pane_surface.panes[0];
+    pane.content_revision = revision;
+    pane.rect = rect;
+    pane.inner_rect = rect;
+    pane.mouse_reporting = true;
+    pane.alternate_screen_active = true;
+    pane.scroll = Some(crate::protocol::PaneSurfaceScrollMetrics {
+        offset_from_bottom: 0,
+        max_offset_from_bottom: 0,
+        viewport_rows: u64::from(APP_HEIGHT),
+    });
+    pane_surface
+}
+
+fn forwards_pane_mouse(input: &ClientShellInput) -> bool {
+    input.requests.iter().any(|request| {
+        matches!(
+            request,
+            ClientMessage::ClientShellPaneInput { events, .. }
+                if events.iter().any(|event| matches!(event, ClientPaneInputEvent::Mouse { .. }))
+        )
+    })
+}
+
+#[test]
+fn mouse_apps_get_every_tick_and_seen_content_is_predicted() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(app_surface(1, 50));
+    state.compose(106, 20).expect("composed frame");
+    // The app scrolls 3 lines per tick: up, up, then back down.
+    for (revision, (kind, first)) in [
+        (MouseEventKind::ScrollUp, 47),
+        (MouseEventKind::ScrollUp, 44),
+        (MouseEventKind::ScrollDown, 47),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tick = wheel(&mut state, kind);
+        assert!(forwards_pane_mouse(&tick), "the app still gets the tick");
+        state.set_pane_surface(app_surface(revision as u64 + 2, first));
+        state.compose(106, 20).expect("composed frame");
+    }
+
+    let up = wheel(&mut state, MouseEventKind::ScrollUp);
+    assert!(forwards_pane_mouse(&up));
+    assert!(up.repaint, "the prediction paints right away");
+    let text = pane_text(&mut state);
+    assert!(
+        text[0].starts_with("msg 44"),
+        "predicted before the app answers: {text:?}"
+    );
+    assert!(text[0].contains("predicted"), "the badge says so: {text:?}");
+    assert_eq!(
+        text[APP_BAND as usize], "> prompt",
+        "the prompt box stays put"
+    );
+
+    // The app's frame arrives and replaces the prediction.
+    state.set_pane_surface(app_surface(5, 44));
+    let text = pane_text(&mut state);
+    assert_eq!(text[0], "msg 44");
+}
+
+#[test]
+fn mouse_apps_are_not_predicted_into_unseen_content() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(app_surface(1, 50));
+    state.compose(106, 20).expect("composed frame");
+    wheel(&mut state, MouseEventKind::ScrollUp);
+    state.set_pane_surface(app_surface(2, 47));
+    state.compose(106, 20).expect("composed frame");
+    wheel(&mut state, MouseEventKind::ScrollUp); // would need msg 44..46
+    assert_eq!(pane_text(&mut state)[0], "msg 47");
+}

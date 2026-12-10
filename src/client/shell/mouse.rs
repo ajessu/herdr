@@ -2364,6 +2364,10 @@ impl ClientShellState {
                     if vertical.is_some_and(|up| self.local_scroll_wheel(&hit, up, outcome)) {
                         return;
                     }
+                    if let Some(up) = vertical {
+                        // Fork: the app still gets the tick; the client predicts it.
+                        self.app_scroll_wheel(&hit, up, outcome);
+                    }
                     self.push_pane_mouse_event(&hit, mouse, mouse.modifiers, outcome);
                 }
             }

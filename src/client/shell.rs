@@ -17,6 +17,7 @@ mod endpoint_notices;
 mod endpoint_sidebar;
 mod endpoints;
 pub(super) use endpoints::*;
+mod app_scroll; // Fork: predicted wheel scrolling for apps that take the mouse.
 mod chrome_hover; // Fork: hover on tabs and sidebar rows.
 mod global_menu;
 mod graphics;
