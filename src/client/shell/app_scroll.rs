@@ -114,6 +114,16 @@ impl AppScrollModel {
             self.band = Some((start as usize, end as usize));
             self.top = anchor_line - (anchor - start);
             self.learn(shift, now);
+            tracing::debug!(
+                shift,
+                moved = moved.len(),
+                band_start = start,
+                band_end = end,
+                pending = self.pending,
+                step = ?self.step,
+                lines = self.lines.len(),
+                "app scroll frame moved"
+            );
         } else if let Some((start, end)) = self.band {
             let band_changed =
                 (start..end).any(|row| rows[row].fingerprint() != previous[row].fingerprint());
@@ -125,9 +135,15 @@ impl AppScrollModel {
                         let shift = self.top - top;
                         self.top = top;
                         self.learn(shift, now);
+                        tracing::debug!(
+                            shift,
+                            pending = self.pending,
+                            "app scroll frame relocated"
+                        );
                     }
                     None => {
                         // Edited in place: cached positions are stale.
+                        tracing::debug!(lines = self.lines.len(), "app scroll cache reset");
                         self.lines.clear();
                         self.top = 0;
                         self.clear_pending();
@@ -191,15 +207,17 @@ impl AppScrollModel {
             return;
         }
         let ticks = self.pending.abs();
-        // Every step stored or used here is at least one line.
-        let step = self
-            .step
-            .unwrap_or_else(|| (shift.abs() / ticks).max(1))
-            .max(1);
-        let answered = ((shift.abs() + step / 2) / step).clamp(1, ticks);
-        if self.step.is_none() && shift.abs() >= ticks && shift.abs() % ticks == 0 {
-            self.step = Some(shift.abs() / ticks);
+        let moved = shift.abs();
+        // Every step stored or used here is at least one line. A frame that
+        // answers a single tick measures the step exactly; otherwise bursts of
+        // ticks give a rounded estimate until such a frame arrives.
+        if ticks == 1 {
+            self.step = Some(moved.max(1));
+        } else if self.step.is_none() {
+            self.step = Some(((moved + ticks / 2) / ticks).max(1));
         }
+        let step = self.step.unwrap_or(1).max(1);
+        let answered = ((moved + step / 2) / step).clamp(1, ticks);
         self.pending += answered * shift.signum();
         self.pending_since = (self.pending != 0).then_some(now);
     }
@@ -435,6 +453,27 @@ mod tests {
         model.observe(frame(44), now);
         model.wheel(true, now);
         let _ = model.prediction(now);
+    }
+
+    #[test]
+    fn bursts_of_ticks_still_teach_a_step() {
+        let now = Instant::now();
+        let mut model = AppScrollModel::default();
+        model.observe(frame(50), now);
+        for _ in 0..2 {
+            model.wheel(true, now);
+        }
+        // Two ticks answered by a 3-line move: not a multiple, still learned.
+        model.observe(frame(47), now);
+        assert_eq!(model.step, Some(2));
+        assert_eq!(model.pending, 0);
+        // A single answered tick measures the step exactly.
+        model.wheel(false, now);
+        model.observe(frame(50), now);
+        assert_eq!(model.step, Some(3));
+        model.wheel(false, now);
+        model.observe(frame(52), now);
+        assert_eq!(model.step, Some(2));
     }
 
     #[test]

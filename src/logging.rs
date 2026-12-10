@@ -21,7 +21,9 @@ pub(crate) fn init_file_logging(file_name: &str) {
 
     let filter = EnvFilter::try_from_env("HERDR_LOG").unwrap_or_else(|_| {
         // Fork, temporary: log local scroll decisions while it is being tuned.
-        EnvFilter::new("herdr=info,herdr::client::shell::local_scroll=debug")
+        EnvFilter::new(
+                "herdr=info,herdr::client::shell::local_scroll=debug,herdr::client::shell::app_scroll=debug",
+            )
     });
 
     let _ = tracing_subscriber::fmt()
