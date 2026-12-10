@@ -187,13 +187,17 @@ impl AppScrollModel {
     /// those ticks as answered.
     fn learn(&mut self, shift: i64, now: Instant) {
         // Scrolling up (negative pending) moves content down (positive shift).
-        if self.pending == 0 || self.pending.signum() == shift.signum() {
+        if shift == 0 || self.pending == 0 || self.pending.signum() == shift.signum() {
             return;
         }
         let ticks = self.pending.abs();
-        let step = self.step.unwrap_or_else(|| (shift.abs() / ticks).max(1));
+        // Every step stored or used here is at least one line.
+        let step = self
+            .step
+            .unwrap_or_else(|| (shift.abs() / ticks).max(1))
+            .max(1);
         let answered = ((shift.abs() + step / 2) / step).clamp(1, ticks);
-        if self.step.is_none() && shift.abs() % ticks == 0 {
+        if self.step.is_none() && shift.abs() >= ticks && shift.abs() % ticks == 0 {
             self.step = Some(shift.abs() / ticks);
         }
         self.pending += answered * shift.signum();
@@ -409,6 +413,28 @@ mod tests {
         model.wheel(true, now);
         let (_, rows) = model.prediction(now).expect("47..53 were seen");
         assert_eq!(texts(&rows).first().map(String::as_str), Some("msg 47"));
+    }
+
+    #[test]
+    fn a_relocation_that_does_not_move_never_learns_a_zero_step() {
+        let now = Instant::now();
+        let mut model = AppScrollModel::default();
+        model.observe(frame(50), now);
+        model.observe(frame(47), now); // learns the band, no pending ticks
+        model.wheel(true, now);
+        // Two frames that each blank one band row: the content relocates to
+        // the same position, a move of zero lines.
+        let mut blanked = frame(47);
+        blanked[1] = row("");
+        model.observe(blanked.clone(), now);
+        blanked[2] = row("");
+        model.observe(blanked, now);
+        assert_ne!(model.step, Some(0));
+        // Further ticks and frames must not divide by a zero step.
+        model.wheel(true, now);
+        model.observe(frame(44), now);
+        model.wheel(true, now);
+        let _ = model.prediction(now);
     }
 
     #[test]
