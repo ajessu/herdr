@@ -78,6 +78,12 @@ show_tab_status = "all"   # or "attention"
   at the switcher's edges count the agents and spaces scrolled out of view on connected
   machines, and tapping one focuses the most urgent or else the nearest. The phone header
   shows the focused tab's dot under `ui.show_tab_status`.
+- **local scroll** (`ui.local_scroll`, on by default): with `herdr --remote`, the wheel
+  scrolls pane history from a client-side cache of rows already received, with no
+  server round trip, and predicts the scrolling of apps that take the mouse (Claude
+  Code fullscreen, `less --mouse`) from content already seen. A corner badge says
+  whether a view is `local`, waiting on the `server…`, or `predicted`. No protocol
+  change. Design, history and open items: [`fork/local-scroll/README.md`](./fork/local-scroll/README.md).
 - **nested-launch and remote hygiene**: `experimental.allow_nested` defaults to `true`
   with a same-server recursion guard (rather than blocking all nesting), and
   remote/tunnel subprocesses have every `HERDR_*` runtime env var scrubbed, not just the

@@ -1,0 +1,224 @@
+# Prefetch: PaneRowCache::fill_from_history (tested, not wired).
+# Base commit: d30afe6e. Apply with: git apply --3way fork/local-scroll/prefetch.patch
+# (applies cleanly with --3way on 65be59e2; plain git apply fails at scroll_cache.rs:98)
+diff --git a/src/client/shell/scroll_cache.rs b/src/client/shell/scroll_cache.rs
+index 011967c1..d7a7fe3e 100644
+--- a/src/client/shell/scroll_cache.rs
++++ b/src/client/shell/scroll_cache.rs
+@@ -22,6 +22,10 @@ pub(crate) const DEFAULT_MAX_ROWS: usize = 5_000;
+ /// Starting bottom line, far from zero so line arithmetic never underflows.
+ const ORIGIN: u64 = 1 << 40;
+ 
++/// Non-blank rows at the bottom of a history read that must all match cached
++/// rows before the read is placed.
++const HISTORY_ANCHOR_ROWS: usize = 4;
++
+ /// Bottom rows that full-screen agents (prompt boxes, status lines) redraw in
+ /// place. Shift inference ignores them.
+ const MAX_TAIL_ROWS: usize = 8;
+@@ -36,6 +40,9 @@ pub(crate) struct CachedRow {
+     /// Hyperlink targets referenced by `cells[..].hyperlink`, indexed locally.
+     links: Vec<String>,
+     hash: u64,
++    /// Fingerprint of the row's text alone, for matching rows that reached the
++    /// client through different encodings (live surfaces versus history reads).
++    text_hash: u64,
+     blank: bool,
+ }
+ 
+@@ -80,12 +87,21 @@ impl CachedRow {
+             }
+         }
+         stored.shrink_to_fit();
++        let mut text_hasher = std::collections::hash_map::DefaultHasher::new();
++        let text_end = cells
++            .iter()
++            .rposition(|cell| !blank_symbol(&cell.symbol))
++            .map_or(0, |index| index + 1);
++        for cell in &cells[..text_end] {
++            cell.symbol.hash(&mut text_hasher);
++        }
+         Self {
+             cells: stored,
+             fill,
+             width: cells.len(),
+             links,
+             hash: hasher.finish(),
++            text_hash: text_hasher.finish(),
+             blank,
+         }
+     }
+@@ -98,7 +114,6 @@ impl CachedRow {
+         self.cells.get(x).or(self.fill.as_ref())
+     }
+ 
+-    #[cfg(test)]
+     pub(crate) fn width(&self) -> usize {
+         self.width
+     }
+@@ -195,6 +210,74 @@ impl PaneRowCache {
+         count > 0 && self.rows.range(top..=bottom).count() as u64 == count
+     }
+ 
++    /// Width of the rows this cache holds, or 0 before the first capture.
++    pub(crate) fn width(&self) -> usize {
++        self.width
++    }
++
++    /// Fills missing rows from a history read: `rows` are consecutive pane rows,
++    /// top to bottom, ending near the live bottom. They are placed by matching
++    /// their last non-blank rows' text against cached rows, and only when that
++    /// placement is unique and agrees with the rows already cached. Rows the
++    /// client received directly are never replaced. Returns the rows added.
++    pub(crate) fn fill_from_history(&mut self, rows: Vec<CachedRow>) -> Option<usize> {
++        if rows.is_empty() || self.rows.is_empty() || rows.iter().any(|row| row.width != self.width)
++        {
++            return None;
++        }
++        let anchors: Vec<usize> = (0..rows.len())
++            .rev()
++            .filter(|index| !rows[*index].blank)
++            .take(HISTORY_ANCHOR_ROWS)
++            .collect();
++        let last = *anchors.first()?;
++        let matches_at = |line: u64| {
++            anchors.iter().all(|index| {
++                line.checked_sub((last - index) as u64)
++                    .and_then(|line| self.rows.get(&line))
++                    .is_some_and(|row| row.text_hash == rows[*index].text_hash)
++            })
++        };
++        let mut placements = self
++            .rows
++            .iter()
++            .filter(|(_, row)| row.text_hash == rows[last].text_hash)
++            .map(|(line, _)| *line)
++            .filter(|line| matches_at(*line));
++        let anchor_line = placements.next()?;
++        if placements.next().is_some() {
++            return None;
++        }
++        let top = anchor_line.checked_sub(last as u64)?;
++        let (mut compared, mut differing) = (0usize, 0usize);
++        for (index, row) in rows.iter().enumerate() {
++            if let Some(existing) = self.rows.get(&(top + index as u64)) {
++                if !(existing.blank && row.blank) {
++                    compared += 1;
++                    differing += usize::from(existing.text_hash != row.text_hash);
++                }
++            }
++        }
++        if differing * 10 > compared {
++            return None;
++        }
++        let mut added = 0;
++        for (index, row) in rows.into_iter().enumerate() {
++            let line = top + index as u64;
++            if line > self.bottom_line {
++                break;
++            }
++            if let std::collections::btree_map::Entry::Vacant(entry) = self.rows.entry(line) {
++                entry.insert(row);
++                added += 1;
++            }
++        }
++        while self.rows.len() > self.max_rows {
++            self.rows.pop_first();
++        }
++        Some(added)
++    }
++
+     /// Rows cached without a gap, counting up from the live bottom row.
+     pub(crate) fn contiguous_depth(&self) -> u64 {
+         let mut depth = 0u64;
+@@ -608,6 +691,90 @@ mod tests {
+         assert!(!cache.has_rows(0, 8), "the unseen bottom lines don't");
+     }
+ 
++    fn read_rows(cache_rows: &[Vec<CellData>]) -> Vec<CachedRow> {
++        cache_rows
++            .iter()
++            .map(|row| CachedRow::from_cells(row, &[]))
++            .collect()
++    }
++
++    #[test]
++    fn history_reads_fill_rows_above_the_cache() {
++        let mut cache = PaneRowCache::default();
++        capture(&mut cache, &screen(100, 8, &[]), 0, 100);
++        let read = (40..108)
++            .map(|n| line(&format!("line {n}")))
++            .collect::<Vec<_>>();
++        assert_eq!(cache.fill_from_history(read_rows(&read)), Some(60));
++        assert_eq!(cache.contiguous_depth(), 68);
++        assert_eq!(cache.row(67).map(text).as_deref(), Some("line 40"));
++    }
++
++    #[test]
++    fn history_reads_place_by_text_even_when_output_moved_on() {
++        let mut cache = PaneRowCache::default();
++        capture(&mut cache, &screen(100, 8, &[]), 0, 100);
++        // The read was taken before lines 108..110 arrived.
++        capture(&mut cache, &screen(102, 8, &[]), 0, 102);
++        let read = (50..108)
++            .map(|n| line(&format!("line {n}")))
++            .collect::<Vec<_>>();
++        assert_eq!(cache.fill_from_history(read_rows(&read)), Some(50));
++        assert_eq!(cache.row(59).map(text).as_deref(), Some("line 50"));
++        assert_eq!(cache.row(0).map(text).as_deref(), Some("line 109"));
++    }
++
++    #[test]
++    fn history_reads_never_replace_rows_the_client_saw() {
++        let mut cache = PaneRowCache::default();
++        capture(&mut cache, &screen(100, 8, &[]), 0, 100);
++        let mut read = (90..108)
++            .map(|n| line(&format!("line {n}")))
++            .collect::<Vec<_>>();
++        // Same text, different styling than the live row.
++        read[12][0].fg = 7;
++        let live_before = cache.row(5).cloned();
++        assert_eq!(cache.fill_from_history(read_rows(&read)), Some(10));
++        assert_eq!(cache.row(5).cloned(), live_before);
++    }
++
++    #[test]
++    fn ambiguous_or_contradicting_history_is_rejected() {
++        let mut cache = PaneRowCache::default();
++        let repeated: Vec<Vec<CellData>> = (0..8).map(|_| line("same")).collect();
++        capture(&mut cache, &repeated, 0, 50);
++        let read: Vec<Vec<CellData>> = (0..20).map(|_| line("same")).collect();
++        assert_eq!(cache.fill_from_history(read_rows(&read)), None, "ambiguous");
++
++        let mut cache = PaneRowCache::default();
++        capture(&mut cache, &screen(100, 8, &[]), 0, 100);
++        let mut read = (90..108)
++            .map(|n| line(&format!("line {n}")))
++            .collect::<Vec<_>>();
++        for row in &mut read[10..14] {
++            *row = line("different");
++        }
++        assert_eq!(
++            cache.fill_from_history(read_rows(&read)),
++            None,
++            "contradicts"
++        );
++    }
++
++    #[test]
++    fn history_with_a_different_width_is_rejected() {
++        let mut cache = PaneRowCache::default();
++        capture(&mut cache, &screen(100, 8, &[]), 0, 100);
++        let read: Vec<Vec<CellData>> = (90..108)
++            .map(|n| {
++                let mut row = line(&format!("line {n}"));
++                row.push(cell(" "));
++                row
++            })
++            .collect();
++        assert_eq!(cache.fill_from_history(read_rows(&read)), None);
++    }
++
+     #[test]
+     fn eviction_keeps_the_newest_rows() {
+         let mut cache = PaneRowCache::with_max_rows(10);

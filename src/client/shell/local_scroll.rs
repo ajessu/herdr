@@ -6,6 +6,8 @@
 //! at its live bottom, so live output keeps arriving and feeds the cache. Only
 //! when the cache can't serve the requested rows does the wheel fall back to the
 //! server's scroll path.
+//!
+//! Design, history, measurements and open items: `fork/local-scroll/README.md`.
 
 use std::collections::HashMap;
 

@@ -7,6 +7,8 @@
 //! app's scrollable area. On a wheel tick the client can then draw the band
 //! where the app is about to put it, from rows it has already seen, while the
 //! tick still travels to the app. The app's next frame replaces the prediction.
+//!
+//! Design, history, measurements and open items: `fork/local-scroll/README.md`.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};

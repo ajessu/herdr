@@ -9,6 +9,8 @@
 //! when the server reports it, or from matching row fingerprints when it can't
 //! (for example once scrollback is full and old lines are pruned). When neither
 //! explains the change, the cache is reseeded rather than guessing.
+//!
+//! Design, history, measurements and open items: `fork/local-scroll/README.md`.
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
