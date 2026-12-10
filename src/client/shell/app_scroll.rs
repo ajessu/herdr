@@ -20,6 +20,10 @@ const MIN_MOVED_ROWS: usize = 3;
 /// Ticks the app hasn't answered within this window are dropped: the app was
 /// probably already at the end of its content.
 const PENDING_TIMEOUT: Duration = Duration::from_millis(1_500);
+/// Moves in a row whose rows agreed with the cache before predictions resume.
+const TRUSTED_MOVES: u8 = 2;
+/// Blank rows allowed inside one run of moved rows.
+const MAX_GAP: usize = 3;
 
 #[derive(Debug, Default)]
 pub(crate) struct AppScrollModel {
@@ -35,6 +39,8 @@ pub(crate) struct AppScrollModel {
     /// Wheel ticks sent but not yet reflected in a frame: negative is up.
     pending: i64,
     pending_since: Option<Instant>,
+    /// Consecutive moves whose rows agreed with the cached positions.
+    verified_moves: u8,
 }
 
 /// A vertical move of content between two frames: `shift` rows down (positive,
@@ -57,11 +63,15 @@ fn detect_shift(previous: &[CachedRow], next: &[CachedRow]) -> Option<Shift> {
         let moved: Vec<usize> = (0..next.len())
             .filter(|i| {
                 let from = *i as i64 - shift;
+                // A row that also matches itself didn't move: repeated static
+                // rows (a prompt box's rules) are not evidence of a scroll.
                 (0..height).contains(&from)
                     && !next[*i].is_blank()
                     && next[*i].fingerprint() == previous[from as usize].fingerprint()
+                    && next[*i].fingerprint() != previous[*i].fingerprint()
             })
             .collect();
+        let moved = largest_run(&moved);
         if best
             .as_ref()
             .is_none_or(|best| moved.len() > best.moved.len())
@@ -70,6 +80,22 @@ fn detect_shift(previous: &[CachedRow], next: &[CachedRow]) -> Option<Shift> {
         }
     }
     best.filter(|best| best.moved.len() >= MIN_MOVED_ROWS && best.moved.len() > unchanged)
+}
+
+/// The longest run of rows in `rows` (sorted) whose gaps are at most `MAX_GAP`.
+fn largest_run(rows: &[usize]) -> Vec<usize> {
+    let mut best: &[usize] = &[];
+    let mut start = 0;
+    for index in 1..=rows.len() {
+        let breaks = index == rows.len() || rows[index] - rows[index - 1] > MAX_GAP + 1;
+        if breaks {
+            if index - start > best.len() {
+                best = &rows[start..index];
+            }
+            start = index;
+        }
+    }
+    best.to_vec()
 }
 
 impl AppScrollModel {
@@ -113,6 +139,7 @@ impl AppScrollModel {
             }
             self.band = Some((start as usize, end as usize));
             self.top = anchor_line - (anchor - start);
+            self.verify(&rows[start as usize..end as usize]);
             self.learn(shift, now);
             tracing::debug!(
                 shift,
@@ -134,6 +161,7 @@ impl AppScrollModel {
                     Some(top) => {
                         let shift = self.top - top;
                         self.top = top;
+                        self.verify(&rows[start..end]);
                         self.learn(shift, now);
                         tracing::debug!(
                             shift,
@@ -146,6 +174,7 @@ impl AppScrollModel {
                         tracing::debug!(lines = self.lines.len(), "app scroll cache reset");
                         self.lines.clear();
                         self.top = 0;
+                        self.verified_moves = 0;
                         self.clear_pending();
                     }
                 }
@@ -170,6 +199,29 @@ impl AppScrollModel {
             }
         }
         self.previous = Some(rows);
+    }
+
+    /// Checks a moved band against what the cache holds at its new position.
+    /// Any disagreement means positions drifted: the cache starts over and
+    /// predictions wait for fresh agreeing moves.
+    fn verify(&mut self, band: &[CachedRow]) {
+        let (mut compared, mut differing) = (0usize, 0usize);
+        for (offset, row) in band.iter().enumerate() {
+            if row.is_blank() {
+                continue;
+            }
+            if let Some(cached) = self.lines.get(&(self.top + offset as i64)) {
+                compared += 1;
+                differing += usize::from(cached.fingerprint() != row.fingerprint());
+            }
+        }
+        if differing > 0 {
+            tracing::debug!(compared, differing, "app scroll positions drifted");
+            self.lines.clear();
+            self.verified_moves = 0;
+        } else if compared > 0 {
+            self.verified_moves = self.verified_moves.saturating_add(1);
+        }
     }
 
     /// The one content position whose cached rows match `band`, if any.
@@ -250,6 +302,7 @@ impl AppScrollModel {
     /// pane row and the rows to draw, when every one of them is known.
     pub(crate) fn prediction(&self, now: Instant) -> Option<(usize, Vec<&CachedRow>)> {
         if self.pending == 0
+            || self.verified_moves < TRUSTED_MOVES
             || self
                 .pending_since
                 .is_some_and(|since| now.duration_since(since) > PENDING_TIMEOUT)
@@ -474,6 +527,41 @@ mod tests {
         model.wheel(false, now);
         model.observe(frame(52), now);
         assert_eq!(model.step, Some(2));
+    }
+
+    /// Like `frame`, but the prompt box is framed by identical rule rows, as
+    /// Claude Code draws it.
+    fn ruled_frame(first: i64) -> Vec<CachedRow> {
+        (0..10)
+            .map(|n| row(&format!("msg {}", first + n)))
+            .chain(["────────", "> prompt", "────────", "  status"].map(row))
+            .collect()
+    }
+
+    #[test]
+    fn repeated_static_rows_do_not_join_the_band() {
+        let now = Instant::now();
+        let mut model = AppScrollModel::default();
+        model.observe(ruled_frame(50), now);
+        model.wheel(true, now);
+        model.wheel(true, now);
+        // A 2-line move lines the lower rule up with the upper one.
+        model.observe(ruled_frame(48), now);
+        assert_eq!(model.band, Some((0, 10)));
+    }
+
+    #[test]
+    fn drifted_positions_stop_predictions_until_moves_agree_again() {
+        let now = Instant::now();
+        let mut model = scrolled_model(now); // showing 47..53, trusted
+                                             // The app's content changed under the cache: the same move now shows
+                                             // rows that disagree with what was cached there.
+        let mut changed = frame(44);
+        changed[0] = row("msg 44 edited");
+        model.wheel(true, now);
+        model.observe(changed, now);
+        model.wheel(false, now);
+        assert_eq!(model.prediction(now), None, "drifted: no prediction");
     }
 
     #[test]
