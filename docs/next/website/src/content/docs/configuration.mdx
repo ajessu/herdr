@@ -318,6 +318,13 @@ Set `sidebar.style = "zellij"` under `[ui]` for a zellij-style sidebar. The coll
 sidebar.style = "zellij"
 ```
 
+With the zellij sidebar style, `[ui.sidebar.badge]` puts a name on the `spaces` header, in the theme accent. Use it with a config file per session (`HERDR_CONFIG_PATH`) to tell sessions apart. The label shortens, then hides, when the sidebar is too narrow:
+
+```toml
+[ui.sidebar.badge]
+label = "WORK"
+```
+
 `ui.pane_borders` accepts `"auto"` (the default, borders only for split panes), `"always"` (also frame a single pane), or `"off"`. A single-pane frame requires `ui.pane_outer_borders = true`, because all its edges are outer edges. Existing boolean values remain valid: `true` means `"auto"` and `false` means `"off"`.
 
 Set `tab_bar_position = "bottom"` under `[ui]` to place the desktop tab row below the terminal panes. Prefix, Navigate, Copy, and Resize mode bars temporarily replace the bottom tab row while active. The default is `"top"`.

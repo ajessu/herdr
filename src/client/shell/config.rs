@@ -128,6 +128,7 @@ impl ClientShellConfig {
             tab_mark_token: config.ui.tabs.mark_token.clone(),
             tab_mark_glyph: config.ui.tabs.mark_glyph.clone(),
             sidebar_style: config.ui.sidebar.style,
+            sidebar_badge: config.ui.sidebar.badge.label.clone(),
             spaces: config.ui.sidebar.spaces.clone(),
             agents: config.ui.sidebar.agents.clone(),
             agent_panel_sort: config.ui.agent_panel_sort,
@@ -362,6 +363,7 @@ impl ClientShellConfig {
                 self.tab_mark_token = ui.tabs.mark_token.clone();
                 self.tab_mark_glyph = ui.tabs.mark_glyph.clone();
                 self.sidebar_style = ui.sidebar.style;
+                self.sidebar_badge = ui.sidebar.badge.label.clone();
                 self.spaces = ui.sidebar.spaces.clone();
                 self.agents = ui.sidebar.agents.clone();
                 self.agent_panel_sort = ui.agent_panel_sort;

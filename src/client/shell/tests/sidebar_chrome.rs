@@ -758,3 +758,63 @@ fn upstream_styles_have_no_chrome_hover() {
         assert_eq!(state.chrome_hover, None);
     }
 }
+
+fn header_with_badge(label: &str, width: u16) -> (String, ClientShellState, Buffer) {
+    let mut state = zellij(three_tabs(1, 1));
+    state.config.sidebar_badge = label.into();
+    state.sidebar_width = width;
+    let buffer = compose(&mut state, 106, 24);
+    let y = state.hits.workspace_body.y - 2;
+    let row = row_text(&buffer, y, 0, state.hits.workspace_body.right());
+    (row, state, buffer)
+}
+
+#[test]
+fn the_name_badge_sits_left_of_the_back_button_in_the_accent() {
+    let (row, state, buffer) = header_with_badge("GRAILZEE", 26);
+    let back = badge(&state, &SidebarJump::Back);
+    assert!(
+        row.contains(&format!(" GRAILZEE  {BACK}  {FORWARD} ")),
+        "{row:?}"
+    );
+    assert!(row.starts_with(" spaces "), "{row:?}");
+    let palette = &state.config.palette;
+    let cell = &buffer[(back.x - 1, back.y)];
+    assert_eq!(cell.bg, palette.accent);
+    assert_ne!(buffer[(back.x, back.y)].bg, palette.accent);
+    assert_ne!(buffer[(back.x - 11, back.y)].bg, palette.accent);
+}
+
+#[test]
+fn the_name_badge_truncates_then_hides_as_the_sidebar_narrows() {
+    for width in 8..40 {
+        let (row, state, buffer) = header_with_badge("GRAILZEE", width);
+        assert!(row.starts_with(" spaces"), "{width}: {row:?}");
+        let y = state.hits.workspace_body.y - 2;
+        let filled = (0..state.hits.workspace_body.right())
+            .filter(|x| buffer[(*x, y)].bg == state.config.palette.accent)
+            .count();
+        assert!(
+            filled == 0 || (6..=10).contains(&filled),
+            "{width}: {row:?}"
+        );
+        assert_eq!(row.contains("GRAILZEE"), filled == 10, "{width}: {row:?}");
+        assert_eq!(row.contains('…'), (6..10).contains(&filled), "{width}");
+    }
+}
+
+#[test]
+fn an_empty_name_badge_or_the_upstream_style_draws_nothing() {
+    let (blank, state, _) = header_with_badge("  ", 26);
+    assert_eq!(blank, header_with_badge("", 26).0);
+    assert!(state.config.sidebar_badge.trim().is_empty());
+    let mut state = shell(
+        three_tabs(1, 1),
+        crate::config::SidebarStyleConfig::Upstream,
+    );
+    state.config.sidebar_badge = "work".into();
+    let buffer = compose(&mut state, 106, 24);
+    let y = state.hits.workspace_body.y - 2;
+    let row = row_text(&buffer, y, 0, state.hits.workspace_body.right());
+    assert!(!row.contains("work"), "{row:?}");
+}

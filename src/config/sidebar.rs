@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::chrome::SidebarStyleConfig; // Fork: sidebar style.
+use super::chrome::{SidebarBadgeConfig, SidebarStyleConfig}; // Fork: sidebar style and badge.
 use crate::detect::Agent;
 
 const MAX_SIDEBAR_ROWS: usize = 16;
@@ -567,6 +567,8 @@ pub struct SidebarConfig {
     pub spaces: SpacesSidebarConfig,
     /// Fork: "upstream" or "zellij". Default: upstream.
     pub style: SidebarStyleConfig,
+    /// Fork: name badge on the `spaces` header.
+    pub badge: SidebarBadgeConfig,
 }
 
 #[cfg(test)]

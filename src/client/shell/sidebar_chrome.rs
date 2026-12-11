@@ -24,7 +24,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use super::overflow::{self, ListWindow, OverflowSide};
-use super::render::{put_text, sidebar::collapsed_sidebar_sections};
+use super::render::{display_width, put_text, sidebar::collapsed_sidebar_sections};
 use super::*;
 use crate::api::schema::AgentStatus;
 use crate::config::SidebarStyleConfig;
@@ -516,6 +516,43 @@ pub(super) fn workspace_list_badges(
         hits,
     );
     super::tab_trail::place_buttons(config, hits);
+    render_name_badge(buffer, config, hits);
+}
+
+/// `ui.sidebar.badge.label` on the `spaces` header, right-aligned against the
+/// back button or the sidebar's edge. A label that does not fit is truncated,
+/// and a header without room for a few letters gets no badge.
+fn render_name_badge(buffer: &mut Buffer, config: &ClientShellConfig, hits: &ShellHitMap) {
+    const TITLE_WIDTH: u16 = 7; // " spaces"
+    const MIN_WIDTH: u16 = 6;
+    let label = super::tab_chrome::sanitize_display_name(config.sidebar_badge.trim());
+    let body = hits.workspace_body;
+    if label.is_empty() || body.y < WORKSPACE_HEADER_ROWS {
+        return;
+    }
+    let right = hits
+        .sidebar_overflow
+        .iter()
+        .find(|(_, jump)| *jump == SidebarJump::Back)
+        .map_or(body.right(), |(rect, _)| rect.x);
+    let room = right.saturating_sub(body.x + TITLE_WIDTH + 1);
+    let width = display_width(&label).saturating_add(2).min(room);
+    if width < display_width(&label).saturating_add(2).min(MIN_WIDTH) {
+        return;
+    }
+    let text = crate::ui::truncate_end(&label, usize::from(width - 2));
+    let palette = &config.palette;
+    put_text(
+        buffer,
+        right - width,
+        body.y - WORKSPACE_HEADER_ROWS,
+        width,
+        &format!(" {text} "),
+        Style::default()
+            .fg(panel_contrast_fg(palette))
+            .bg(palette.accent)
+            .add_modifier(Modifier::BOLD),
+    );
 }
 
 /// Agents-panel badges. Called by upstream's `render_agent_panel` after the

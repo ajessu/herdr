@@ -85,6 +85,14 @@ impl Default for TabsConfig {
     }
 }
 
+/// Fork: a name badge on the sidebar's `spaces` header (`[ui.sidebar.badge]`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct SidebarBadgeConfig {
+    /// Text drawn on the theme accent. Empty draws no badge. Default: empty.
+    pub label: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +125,17 @@ mod tests {
             SidebarStyleConfig::Upstream
         );
         let config: Config = toml::from_str("[ui]\nsidebar.style = \"zellij\"\n").unwrap();
+        assert_eq!(config.ui.sidebar.style, SidebarStyleConfig::Zellij);
+    }
+
+    #[test]
+    fn sidebar_badge_is_empty_by_default_and_parses_beside_the_sidebar_table() {
+        assert_eq!(Config::default().ui.sidebar.badge.label, "");
+        let config: Config = toml::from_str(
+            "[ui.sidebar]\nstyle = \"zellij\"\n[ui.sidebar.badge]\nlabel = \"work\"\n",
+        )
+        .unwrap();
+        assert_eq!(config.ui.sidebar.badge.label, "work");
         assert_eq!(config.ui.sidebar.style, SidebarStyleConfig::Zellij);
     }
 

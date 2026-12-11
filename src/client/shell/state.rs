@@ -31,6 +31,8 @@ pub(crate) struct ClientShellConfig {
     pub(super) tab_mark_token: Option<String>,
     pub(super) tab_mark_glyph: String,
     pub(super) sidebar_style: crate::config::SidebarStyleConfig,
+    /// Fork: name badge on the `spaces` header; empty draws none.
+    pub(super) sidebar_badge: String,
     pub(super) spaces: SpacesSidebarConfig,
     pub(super) agents: crate::config::AgentsSidebarConfig,
     pub(super) agent_panel_sort: crate::config::AgentPanelSortConfig,
