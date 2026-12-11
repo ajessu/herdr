@@ -162,6 +162,28 @@ pub(super) fn tab_status_dot(
     })
 }
 
+/// The active tab's background is the accent. Themes pair pastel status colours
+/// with a pastel accent, so on a light accent the dot takes a dark shade of its
+/// colour instead. Dark and terminal-named accents keep the theme's colour.
+fn active_tab_dot(mut dot: TabStatusDot, status: AgentStatus, accent: Color) -> TabStatusDot {
+    let Color::Rgb(r, g, b) = accent else {
+        return dot;
+    };
+    let luma = (u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114) / 1000;
+    if luma < 140 {
+        return dot;
+    }
+    let dark = match status {
+        AgentStatus::Idle => Color::Rgb(44, 122, 28),
+        AgentStatus::Working => Color::Rgb(150, 89, 10),
+        AgentStatus::Done => Color::Rgb(11, 110, 120),
+        AgentStatus::Blocked => Color::Rgb(184, 15, 54),
+        AgentStatus::Unknown => return dot,
+    };
+    dot.style = dot.style.fg(dark);
+    dot
+}
+
 fn build_chromes(
     tabs: &[&ClientShellTab],
     marked: &HashSet<&str>,
@@ -169,7 +191,13 @@ fn build_chromes(
 ) -> Vec<TabChrome> {
     tabs.iter()
         .map(|tab| TabChrome {
-            status: tab_status_dot(tab.agent_status, config.tab_status, config),
+            status: tab_status_dot(tab.agent_status, config.tab_status, config).map(|dot| {
+                if tab.focused {
+                    active_tab_dot(dot, tab.agent_status, config.palette.accent)
+                } else {
+                    dot
+                }
+            }),
             mark: marked.contains(tab.tab_id.as_str()).then(|| TabMark {
                 glyph: config.tab_mark_glyph.clone(),
                 style: if tab.focused {
@@ -947,6 +975,63 @@ mod tests {
         assert_eq!(style(0), Some(None), "active tab inherits the label colour");
         assert_eq!(style(1), Some(Some(config.palette.accent)));
         assert_eq!(style(2), None);
+    }
+
+    #[test]
+    fn the_active_tabs_dot_is_dark_on_a_light_accent_only() {
+        const STATUSES: [AgentStatus; 4] = [
+            AgentStatus::Idle,
+            AgentStatus::Working,
+            AgentStatus::Done,
+            AgentStatus::Blocked,
+        ];
+        fn luminance(color: Color) -> f64 {
+            let Color::Rgb(r, g, b) = color else {
+                panic!("not rgb: {color:?}");
+            };
+            let linear = |value: u8| {
+                let value = f64::from(value) / 255.0;
+                if value <= 0.03928 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        }
+        let dot = |status, focused, accent| {
+            let mut config = ClientShellConfig::from_config(&crate::config::Config::default());
+            config.palette = Palette::catppuccin();
+            config.palette.accent = accent;
+            config.tab_status = TabStatusModeConfig::All;
+            let tab = ClientShellTab {
+                tab_id: "t".into(),
+                workspace_id: "w".into(),
+                number: 1,
+                label: "tab".into(),
+                custom_label: true,
+                zoomed: false,
+                focused,
+                agent_status: status,
+            };
+            let chromes = build_chromes(&[&tab], &HashSet::new(), &config);
+            let fg = chromes[0].status.as_ref().unwrap().style.fg.unwrap();
+            (fg, status_color(status, &config.palette))
+        };
+        for status in STATUSES {
+            for accent in [(249, 211, 239), (253, 210, 176), (185, 238, 229)] {
+                let accent = Color::Rgb(accent.0, accent.1, accent.2);
+                let (fg, _) = dot(status, true, accent);
+                let contrast = (luminance(accent) + 0.05) / (luminance(fg) + 0.05);
+                assert!(contrast > 3.5, "{status:?} on {accent:?}: {contrast}");
+                let (fg, theme) = dot(status, false, accent);
+                assert_eq!(fg, theme, "inactive tabs keep the theme colour");
+            }
+            for accent in [Color::Rgb(30, 102, 245), Color::Cyan] {
+                let (fg, theme) = dot(status, true, accent);
+                assert_eq!(fg, theme, "{status:?} on {accent:?}");
+            }
+        }
     }
 
     #[test]

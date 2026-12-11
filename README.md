@@ -54,7 +54,8 @@ show_tab_status = "all"   # or "attention"
   row is too narrow. The agent summary returns afterwards.
 - **zellij-style tab bar** (`ui.tabs.style`): Powerline tiles centered on the active tab,
   `+N` overflow tiles that count hidden blocked/working/finished agents and jump to the
-  most urgent one, per-tab status dots (`ui.show_tab_status`), middle-click close,
+  most urgent one, per-tab status dots (`ui.show_tab_status`, in a dark shade on a light
+  active tab), middle-click close,
   double-click rename, and Move left/right in the tab context menu.
   `ui.tabs.mark_token = "$name"` puts `ui.tabs.mark_glyph` (default ⚑) on tabs with a
   pane carrying that token, in either tab style.
